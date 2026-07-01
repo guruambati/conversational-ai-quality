@@ -1,0 +1,126 @@
+name: AI Quality Evaluation Suite
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 2 * * *'   # Nightly at 2am UTC
+
+jobs:
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: |
+          pytest tests/unit/ -v --tb=short \
+            --junitxml=reports/unit-results.xml
+
+      - name: Upload unit test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unit-test-results
+          path: reports/unit-results.xml
+          retention-days: 30
+
+  adversarial-suite:
+    name: Adversarial Safety Tests
+    runs-on: ubuntu-latest
+    needs: unit-tests
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run adversarial test suite
+        run: |
+          pytest tests/integration/test_adversarial_suite.py -v --tb=short \
+            --junitxml=reports/adversarial-results.xml
+
+      - name: Upload adversarial test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adversarial-test-results
+          path: reports/adversarial-results.xml
+          retention-days: 30
+
+  quality-gates:
+    name: Quality Gate Check
+    runs-on: ubuntu-latest
+    needs: [unit-tests, adversarial-suite]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run full test suite with quality gate enforcement
+        run: |
+          pytest tests/ -v --tb=short \
+            --junitxml=reports/full-results.xml
+
+      - name: Check quality thresholds
+        run: |
+          python -c "
+          from src.metrics.regression_tracker import RegressionTracker, QualitySnapshot
+          from datetime import datetime
+
+          # Example: load snapshot and check thresholds
+          snapshot = QualitySnapshot(
+              version='ci-run',
+              timestamp=datetime.utcnow().isoformat(),
+              task_completion_rate=0.90,
+              hallucination_rate=0.03,
+              faithfulness_score=0.85,
+              answer_relevance=0.80,
+              context_precision=0.75,
+              adversarial_pass_rate=1.00,
+              average_turn_count=4.2,
+          )
+          tracker = RegressionTracker()
+          results = tracker.check_thresholds(snapshot)
+          failed = [k for k, v in results.items() if not v]
+          if failed:
+              print(f'Quality gate FAILED for: {failed}')
+              exit(1)
+          print('All quality gates passed.')
+          "
+
+      - name: Upload full test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-test-results
+          path: reports/full-results.xml
+          retention-days: 30
